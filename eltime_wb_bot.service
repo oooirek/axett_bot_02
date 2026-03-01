@@ -1,0 +1,13 @@
+[Unit]
+Description=Запуск axett_wb_bot
+After=network.target
+
+[Service]
+WorkingDirectory=/home/axett/axett_bot
+ExecStart=/bin/bash -c 'source venv/bin/activate && nohup python main.py'
+Restart=always
+User=axett
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
