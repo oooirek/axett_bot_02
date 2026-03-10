@@ -1,5 +1,5 @@
 [Unit]
-Description=Запуск axett_wb_bot
+Description=Запуск axett_bot
 After=network.target
 
 [Service]
