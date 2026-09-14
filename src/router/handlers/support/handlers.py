@@ -12,9 +12,12 @@ from src.keyboards.support.keyboard import SupportKeyboard
 from src.states.support.state import AskToSupportStates
 from src.texts import create_texts, go_to_profile_txt
 from src.texts.support.text import SupportTexts
+from src.utils.guard import SubmitGuard
+from src.utils.messages import safe_edit_text
 
 bot_router = Router()
 lock = Lock()
+submit_guard = SubmitGuard()
 
 
 @bot_router.callback_query(F.data == "ask_to_support")
@@ -53,32 +56,50 @@ async def edit_question_handler(clbck: CallbackQuery, state: FSMContext):
 
 @bot_router.callback_query(F.data == "send_to_support", AskToSupportStates.waiting_confirmation_state)
 async def send_question_to_support_handler(clbck: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
     user = clbck.from_user
+    if not submit_guard.acquire(user.id):
+        await clbck.answer("Вопрос уже отправляется, подождите")
+        return
 
-    message = await create_texts(user, SupportTexts.confirmation_for_user)
-    await clbck.message.edit_text(text=message, reply_markup=go_to_menu)
-
-    async with lock:
-        message = await create_texts(user, SupportTexts.confirmation_for_support)
-        await clbck.bot.send_message(chat_id=settings.TELEGRAM.CHANNEL, text=message)
-        await clbck.bot.send_message(chat_id=settings.TELEGRAM.CHANNEL, text=f"<b>Вопрос:</b>\n{data['question']}")
-
-        profile_message = await create_texts(user, go_to_profile_txt)
-        keyboard = await create_keyboard(user)
-
-        try:
-            await clbck.bot.send_message(chat_id=settings.TELEGRAM.CHANNEL, text=profile_message, reply_markup=keyboard)
-        except TelegramBadRequest as e:
-            logging.error(f"TelegramBadRequest: {e}")
-            await clbck.bot.send_message(
-                chat_id=settings.TELEGRAM.CHANNEL,
-                text=(
-                    f"<b>Предупреждение:</b>\n- у пользователя {user.full_name} "
-                    "отсутствует username и выключена опция пересылки сообщений\n"
-                ),
-            )
-        except Exception as e:
-            logging.error(f"Error: {e}")
-        finally:
+    try:
+        data = await state.get_data()
+        # .get() вместо [] — при гонке двойного клика данные могут быть уже очищены
+        question = data.get("question")
+        if not question:
+            logging.warning("Вопрос пользователя %s пуст, отправка отменена", user.id)
+            await clbck.answer("Вопрос не найден, напишите его заново")
             await state.clear()
+            return
+
+        # сначала вопрос в канал, потом подтверждение пользователю:
+        # при обратном порядке падение edit_text отменяло отправку вопроса
+        async with lock:
+            message = await create_texts(user, SupportTexts.confirmation_for_support)
+            await clbck.bot.send_message(chat_id=settings.TELEGRAM.CHANNEL, text=message)
+            await clbck.bot.send_message(
+                chat_id=settings.TELEGRAM.CHANNEL, text=f"<b>Вопрос:</b>\n{question}"
+            )
+
+            profile_message = await create_texts(user, go_to_profile_txt)
+            keyboard = await create_keyboard(user)
+
+            try:
+                await clbck.bot.send_message(
+                    chat_id=settings.TELEGRAM.CHANNEL, text=profile_message, reply_markup=keyboard
+                )
+            except TelegramBadRequest as e:
+                logging.error("Не удалось отправить ссылку на профиль: %s", e)
+                await clbck.bot.send_message(
+                    chat_id=settings.TELEGRAM.CHANNEL,
+                    text=(
+                        f"<b>Предупреждение:</b>\n- у пользователя {user.full_name} "
+                        "отсутствует username и выключена опция пересылки сообщений\n"
+                    ),
+                )
+
+        await state.clear()
+
+        message = await create_texts(user, SupportTexts.confirmation_for_user)
+        await safe_edit_text(clbck.message, message, reply_markup=go_to_menu)
+    finally:
+        submit_guard.release(user.id)

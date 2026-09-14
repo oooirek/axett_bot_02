@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from aiogram import Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message, Update
+from aiogram.types import CallbackQuery, ErrorEvent, Message
 
 from src.keyboards.main_keyboards import menu
 from src.texts.base import create_texts, greet, greet_on_weekend
@@ -38,6 +38,12 @@ async def menu_handler(clbck: CallbackQuery, state: FSMContext):
 
 
 @bot_router.errors()
-async def all_errors_handler(update: Update):
-    logging.error(f"Unhandled error: {update.exception}")
+async def all_errors_handler(event: ErrorEvent):
+    # exc_info обязателен: без него в логи попадает только текст исключения,
+    # без traceback, и найти место падения на проде невозможно
+    logging.error(
+        "Необработанная ошибка на апдейте id=%s",
+        getattr(event.update, "update_id", "?"),
+        exc_info=event.exception,
+    )
     return True

@@ -1,0 +1,16 @@
+services:
+  bot:
+    build: .
+    image: axett_bot
+    container_name: axett_bot
+    env_file: .env
+    environment:
+      TZ: Europe/Moscow
+      PYTHONUNBUFFERED: "1"
+    restart: unless-stopped
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

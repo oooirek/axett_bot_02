@@ -12,17 +12,12 @@ from src.keyboards.main_keyboards import go_back, go_to_menu
 from src.states.cashback.state import CashbackStates
 from src.texts import create_texts
 from src.texts.cashback.text import CashbackTexts
+from src.utils.guard import SubmitGuard
+from src.utils.messages import delete_by_ids as _delete_by_ids, safe_edit_text
 
 bot_router = Router()
 lock = Lock()
-
-
-async def _delete_by_ids(bot, chat_id: int, ids: list[int]):
-    for msg_id in ids:
-        try:
-            await bot.delete_message(chat_id=chat_id, message_id=msg_id)
-        except Exception:
-            pass
+submit_guard = SubmitGuard()
 
 
 # ─── Шаг 1: Начало — заменяем меню инструкцией по отзыву ───────────────────
@@ -101,31 +96,40 @@ async def payment_data_handler(msg: Message, state: FSMContext):
 # ─── Шаг 5: Отправка всего в канал ─────────────────────────────────────────
 @bot_router.callback_query(F.data == "send_to_review", CashbackStates.waiting_confirmation_state)
 async def send_to_review_handler(clbck: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
     user = clbck.from_user
+    if not submit_guard.acquire(user.id):
+        await clbck.answer("Заявка уже отправляется, подождите")
+        return
 
-    message = await create_texts(user, CashbackTexts.photo_confirmation_for_user)
-    await clbck.message.edit_text(text=message, reply_markup=go_to_menu, parse_mode="HTML")
+    try:
+        data = await state.get_data()
 
-    async with lock:
-        header = await create_texts(user, CashbackTexts.photo_confirmation_for_support)
-        await clbck.bot.send_message(chat_id=settings.TELEGRAM.CHANNEL, text=header)
+        # сначала заявка в канал, только потом подтверждение пользователю:
+        # при обратном порядке падение edit_text отменяло отправку заявки
+        async with lock:
+            header = await create_texts(user, CashbackTexts.photo_confirmation_for_support)
+            await clbck.bot.send_message(chat_id=settings.TELEGRAM.CHANNEL, text=header)
 
-        if "review_screenshots" in data:
-            media = [InputMediaPhoto(media=p) for p in data["review_screenshots"]]
-            await clbck.bot.send_media_group(chat_id=settings.TELEGRAM.CHANNEL, media=media)
+            if data.get("review_screenshots"):
+                media = [InputMediaPhoto(media=p) for p in data["review_screenshots"]]
+                await clbck.bot.send_media_group(chat_id=settings.TELEGRAM.CHANNEL, media=media)
 
-        if "purchase_screenshots" in data:
-            media = [InputMediaPhoto(media=p) for p in data["purchase_screenshots"]]
-            await clbck.bot.send_media_group(chat_id=settings.TELEGRAM.CHANNEL, media=media)
+            if data.get("purchase_screenshots"):
+                media = [InputMediaPhoto(media=p) for p in data["purchase_screenshots"]]
+                await clbck.bot.send_media_group(chat_id=settings.TELEGRAM.CHANNEL, media=media)
 
-        if "payment_data" in data:
-            await clbck.bot.send_message(
-                chat_id=settings.TELEGRAM.CHANNEL,
-                text=f"<b>Данные для перевода:</b>\n{data['payment_data']}",
-            )
+            if data.get("payment_data"):
+                await clbck.bot.send_message(
+                    chat_id=settings.TELEGRAM.CHANNEL,
+                    text=f"<b>Данные для перевода:</b>\n{data['payment_data']}",
+                )
 
         await state.clear()
+
+        message = await create_texts(user, CashbackTexts.photo_confirmation_for_user)
+        await safe_edit_text(clbck.message, message, reply_markup=go_to_menu, parse_mode="HTML")
+    finally:
+        submit_guard.release(user.id)
 
 
 # ─── Кнопка «Назад» ─────────────────────────────────────────────────────────

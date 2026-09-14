@@ -1,0 +1,13 @@
+.git
+.gitignore
+.venv
+venv
+__pycache__
+**/__pycache__
+*.pyc
+.idea
+.DS_Store
+.env
+*.md
+*.service
+deploy.sh

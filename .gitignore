@@ -1,4 +1,7 @@
 .venv/
+venv/
 .idea
 .env
-/__pycach__
+__pycache__/
+*.pyc
+.DS_Store
